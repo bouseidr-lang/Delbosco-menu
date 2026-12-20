@@ -1,4 +1,4 @@
-const C="caisse-v3";const SHELL=["./","index.html","app1.js","app2.js","app3.js","app4.js","app5.js","manifest.webmanifest","icon-192.png","icon-512.png"];
+const C="caisse-v4";const SHELL=["./","index.html","app1.js","app2.js","app3.js","app4.js","app5.js","manifest.webmanifest","icon-192.png","icon-512.png"];
 const put=async(c,u)=>{try{const r=await fetch(u,{cache:"reload"});if(r&&r.ok&&!r.redirected)await c.put(u,r)}catch(e){}};
 self.addEventListener("install",e=>{e.waitUntil(caches.open(C).then(c=>Promise.all(SHELL.map(u=>put(c,u)))).then(()=>self.skipWaiting()))});
 self.addEventListener("activate",e=>{e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x!==C).map(x=>caches.delete(x)))).then(()=>self.clients.claim()))});

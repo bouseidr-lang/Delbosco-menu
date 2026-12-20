@@ -67,8 +67,13 @@ function askCode(){return new Promise(res=>{if(document.getElementById("codeBox"
 async function api(method,k,body){let code="";try{code=localStorage.getItem("delbosco-code")||""}catch(e){}
   const go=async c=>fetch(API+"?k="+k,{method,headers:{"x-code":c,"content-type":"application/json"},body:body?JSON.stringify(body):undefined});
   let r=await go(code);if(r.status===401){code=await askCode();r=await go(code)}
-  if(!r.ok)throw new Error("http "+r.status);return r.json()}
-const dbShim={get:async()=>{const r=await api("GET","state");return{exists:!!r.exists,data:()=>({data:r.value})}},set:async o=>{let rv="";try{rv=JSON.parse(o.data).rv||""}catch(e){}await api("PUT","state",{k:"state",value:o.data,rv})}};
+  if(r.status===409)return{conflict:true};if(!r.ok)throw new Error("http "+r.status);return r.json()}
+const LIGHT=true;
+let SENT=new Set();try{SENT=new Set(JSON.parse(localStorage.getItem("delbosco-sent")||"[]"))}catch(e){}
+const expKey=x=>"e"+(x.id||x.label+"|"+x.amt);
+function setSent(st){SENT=new Set([...(st.sales||[]).map(x=>"s"+x.id),...(st.expenses||[]).map(expKey)]);try{localStorage.setItem("delbosco-sent",JSON.stringify([...SENT]))}catch(e){}}
+function mergeLight(srv,loc){const out=JSON.parse(JSON.stringify(srv));out.sales=out.sales||[];out.expenses=out.expenses||[];const hs=new Set(out.sales.map(x=>"s"+x.id)),he=new Set(out.expenses.map(expKey));let n=0;(loc.sales||[]).forEach(x=>{const k="s"+x.id;if(!hs.has(k)&&!SENT.has(k)){out.sales.push(x);hs.add(k);n++}});(loc.expenses||[]).forEach(x=>{const k=expKey(x);if(!he.has(k)&&!SENT.has(k)){out.expenses.push(x);he.add(k);n++}});out.sales.sort((a,b)=>(a.ts||a.id)-(b.ts||b.id));out.rv=Math.random().toString(36).slice(2)+Date.now().toString(36);return{out,n}}
+const dbShim={get:async()=>{const r=await api("GET","state");return{exists:!!r.exists,data:()=>({data:r.value})}},set:async o=>{let rv="";try{rv=JSON.parse(o.data).rv||""}catch(e){}const r=await api("PUT","state",{k:"state",value:o.data,rv,expect:baseRv||undefined});if(r&&r.conflict)throw new Error("cas")}};
 async function attachDb(){dbDoc=dbShim;return dbDoc}
 let baseRv="";try{baseRv=localStorage.getItem("delbosco-baserv")||""}catch(e){}
 const setBase=v=>{baseRv=v||"";try{localStorage.setItem("delbosco-baserv",baseRv)}catch(e){}};
@@ -81,8 +86,8 @@ async function flush(){if(syncing||!dirtyAt||conflict)return;if(!await attachDb(
   syncing=true;const mark=dirtyAt;let ok=false;
   try{const snap=await tmo(dbDoc.get(),8000);
     if(snap.exists){let rv="";const raw=snap.data().data;try{rv=JSON.parse(raw).rv||""}catch(e){}
-      if(rv&&rv!==baseRv&&rv!==state.rv){conflict={raw,rv};syncing=false;showConflict();return}}
-    const wrv=state.rv;await tmo(dbDoc.set({data:JSON.stringify(state)}),8000);ok=true;setBase(wrv)}catch(e){}
+      if(rv&&rv!==baseRv&&rv!==state.rv){let srv=null;try{srv=JSON.parse(raw)}catch(e){}if(srv&&(srv.history||[]).length===(state.history||[]).length){const m=mergeLight(srv,state);state=Object.assign({},srv,m.out);setBase(srv.rv);lsSet();render();if(m.n)toast("Données fusionnées")}else{conflict={raw,rv};syncing=false;showConflict();return}}}
+    const wrv=state.rv;await tmo(dbDoc.set({data:JSON.stringify(state)}),8000);ok=true;setBase(wrv);setSent(state)}catch(e){}
   syncing=false;if(ok&&dirtyAt===mark){setDirty(0);if(window._wasPending){window._wasPending=false;toast("✓ Données sauvegardées")}}else{if(!ok)window._wasPending=true;badge()}
   if(ok&&dirtyAt&&dirtyAt!==mark)flush()}
 async function save(){state.rv=Math.random().toString(36).slice(2)+Date.now().toString(36);lsSet();setDirty(Date.now());return flush()}
@@ -97,6 +102,7 @@ function outPill(){let b=document.getElementById("outPill");if(!b){b=document.cr
 function closedPill(){let b=document.getElementById("closedPill");if(!b){b=document.createElement("button");b.id="closedPill";b.style.cssText="position:fixed;z-index:25;left:max(8px,env(safe-area-inset-left,0px));bottom:calc(120px + env(safe-area-inset-bottom,0px));font:600 11px/1.3 inherit;padding:6px 10px;border-radius:999px;border:1px solid var(--line);box-shadow:0 1px 4px rgba(0,0,0,.15);cursor:pointer";b.onclick=()=>{state.closed=!state.closed;save();closedPill();syncOut(true)};document.body.appendChild(b)}
   b.textContent=state.closed?"🌙 Plateforme fermée · toucher pour rouvrir":"🟢 Plateforme ouverte · toucher pour fermer";b.style.background=state.closed?"#16213e":"var(--panel)";b.style.color=state.closed?"#fff":"var(--tx)"}
 async function syncOut(manual){
+  if(LIGHT)return;
   if(outSt.busy)return;if(!manual&&!outSt.on)return;
   const keys=outKeys(),pro=Object.assign({},promoOn()),val={out:keys,promos:pro,closed:!!state.closed},js=JSON.stringify(val);if(!manual&&js===outSt.last){outPill();return}
   outSt.busy=true;
@@ -106,7 +112,7 @@ async function syncOut(manual){
   catch(e){if(e){outSt.err=navigator.onLine===false?"hors ligne":"échec, nouvel essai"}}
   outSt.busy=false;outPill()}
 setInterval(()=>syncOut(false),20000);setTimeout(()=>{outPill();syncOut(false)},4000);
-async function pull(){if(dirtyAt||syncing||conflict||navigator.onLine===false)return;try{const snap=await tmo(dbDoc.get(),10000);if(snap.exists&&!dirtyAt&&!syncing){const d=JSON.parse(snap.data().data);if(d.rv&&d.rv!==baseRv&&d.rv!==state.rv){state=Object.assign(state,d);setBase(d.rv);lsSet();render();toast("Données mises à jour")}}}catch(e){}}
+async function pull(){if(dirtyAt||syncing||conflict||navigator.onLine===false)return;try{const snap=await tmo(dbDoc.get(),10000);if(snap.exists&&!dirtyAt&&!syncing){const d=JSON.parse(snap.data().data);if(d.rv&&d.rv!==baseRv&&d.rv!==state.rv){state=Object.assign(state,d);setBase(d.rv);setSent(state);lsSet();render();toast("Données mises à jour")}}}catch(e){}}
 async function syncAll(){await attachDb();if(dirtyAt)await flush();else await pull()}
 window.addEventListener("online",()=>{badge();syncAll()});document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")syncAll()});window.addEventListener("pageshow",()=>syncAll());setInterval(()=>{if(document.visibilityState==="visible")syncAll()},30000);window.addEventListener("offline",badge);
 async function load(){
@@ -119,7 +125,7 @@ async function load(){
     if(snap.exists){
       const d=JSON.parse(snap.data().data);
       if(!l || (d.sales.length+d.history.length)>=(l.sales.length+l.history.length)) state=Object.assign(state,d);
-      setBase(d.rv);lsSet(); render();
+      setBase(d.rv);setSent(state);lsSet(); render();
     } else if(l){ await dbDoc.set({data:JSON.stringify(state)}); }
   }catch(e){}
 }
@@ -267,7 +273,7 @@ function closeService(){
 function addExpense(){
   const l=$("#exL").value.trim(),v=parseFloat(($("#exA").value||"").replace(",","."));
   if(!l||!(v>0)){toast("Écris le nom et le prix");return}
-  const e={label:l,amt:v},m=ingFromLabel(l)||ingAuto(l,v);if(m){e.ing=m.g.id;e.grams=m.grams;m.g.bought=(m.g.bought||0)+m.grams}
+  const e={id:Date.now()+Math.random().toString(36).slice(2,6),label:l,amt:v},m=LIGHT?null:(ingFromLabel(l)||ingAuto(l,v));if(m){e.ing=m.g.id;e.grams=m.grams;m.g.bought=(m.g.bought||0)+m.grams}
   state.expenses.push(e);save();render();toast(m?"Ajouté au stock : +"+fmtQ(m.g,m.grams):"Dépense ajoutée");
 }
 async function copyTxt(t){try{await navigator.clipboard.writeText(t);toast("Rapport copié")}catch(e){toast("Copie impossible")}}
