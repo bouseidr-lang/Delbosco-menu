@@ -262,6 +262,7 @@ function weekText(k,L){
   return t;
 }
 function closeService(){
+  if(LIGHT){toast("La clôture se fait depuis la caisse principale");return}
   const a=aggregate(state.sales);const ex=sumExp(state.expenses);
   const first=state.sales.length?Math.min(...state.sales.map(x=>x.ts||x.id)):Date.now();
   const hh={date:state.dateSet?state.date:svcDate(first),start:state.start,end:Date.now(),total:a.total,count:a.count,sales:state.sales.length,rows:a.rows,expenses:state.expenses,expTotal:ex,net:a.total-ex};
