@@ -106,7 +106,9 @@ async function syncOut(manual){
   catch(e){if(e){outSt.err=navigator.onLine===false?"hors ligne":"échec, nouvel essai"}}
   outSt.busy=false;outPill()}
 setInterval(()=>syncOut(false),20000);setTimeout(()=>{outPill();syncOut(false)},4000);
-window.addEventListener("online",()=>{badge();flush()});window.addEventListener("offline",badge);
+async function pull(){if(dirtyAt||syncing||conflict||navigator.onLine===false)return;try{const snap=await tmo(dbDoc.get(),10000);if(snap.exists&&!dirtyAt&&!syncing){const d=JSON.parse(snap.data().data);if(d.rv&&d.rv!==baseRv&&d.rv!==state.rv){state=Object.assign(state,d);setBase(d.rv);lsSet();render();toast("Données mises à jour")}}}catch(e){}}
+async function syncAll(){await attachDb();if(dirtyAt)await flush();else await pull()}
+window.addEventListener("online",()=>{badge();syncAll()});document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")syncAll()});window.addEventListener("pageshow",()=>syncAll());setInterval(()=>{if(document.visibilityState==="visible")syncAll()},30000);window.addEventListener("offline",badge);
 async function load(){
   const l=lsGet(); if(l) state=Object.assign(state,l);
   render();badge();
