@@ -168,6 +168,7 @@ function consoAlerts(){
 }
 function injectLow(){
   const L=lowStock(),bd=$("#iBadge");if(bd){bd.hidden=!L.length;bd.textContent=L.length}
+  if(typeof LIGHT!=="undefined"&&LIGHT){document.querySelectorAll("#lowBar").forEach(e=>e.remove());return}
   if(!(view==="sale"||view==="svc"))return;
   const m=$("#main"),adds=[];
   const go=()=>{view="inv";render();window.scrollTo(0,0)};
